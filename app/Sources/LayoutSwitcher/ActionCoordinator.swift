@@ -426,9 +426,12 @@ final class ActionCoordinator: InputCaptureDelegate {
     /// Replace the word in progress with its other-layout form and switch to that
     /// layout. Runs in the tap callback for the keystroke that completed the prefix:
     /// that letter is not on screen yet (we swallow it), so the screen holds one fewer.
-    private func applyEarly(_ d: Decision) {
-        timings.path = "early"
-        let onScreen = max(0, buffer.word.count - 1)
+    /// `late`: after an answer of the speller that came behind its keystroke. Every
+    /// letter of the word is on screen then.
+    private func applyEarly(_ d: Decision, late: Bool = false) {
+        timings.path = late ? "early-late" : "early"
+        if late { timings.spellerLateFixes += 1 }
+        let onScreen = late ? buffer.word.count : max(0, buffer.word.count - 1)
         // Brackets are layout-neutral and Russian text follows them: keep RU.
         let keepLayout = d.reason == .brackets
         if !keepLayout { timed("switch") { switchLayout(d.to) } }
@@ -445,8 +448,8 @@ final class ActionCoordinator: InputCaptureDelegate {
         conversionsApplied += 1
         note(d.original, d.reason.rawValue, converted: d.converted)
         if !keepLayout, d.to == .en { afterForeign = d.converted }
-        log("auto", original: d.original, converted: d.converted, from: d.from, to: d.to,
-            reason: d.reason.rawValue, confidence: d.confidence)
+        log("auto", branch: late ? "late" : "", original: d.original, converted: d.converted,
+            from: d.from, to: d.to, reason: d.reason.rawValue, confidence: d.confidence)
         recentAutos.append(RecentAuto(converted: d.converted, original: d.original, layoutBefore: d.from,
                                       at: ProcessInfo.processInfo.systemUptime, prefix: true))
         if recentAutos.count > 5 { recentAutos.removeFirst() }
@@ -456,6 +459,26 @@ final class ActionCoordinator: InputCaptureDelegate {
             self.onConversionApplied?(d.to, d.converted)
             self.record(d, applied: true)
         }
+    }
+
+    /// The speller answered a mid-word question after the keystroke that asked had gone
+    /// on to the app: no word starts with those letters. The word may still be the one
+    /// in progress, so the rules look at it once more, in the tap callback, ahead of
+    /// the keys not seen yet: there the buffer is what the screen holds. A word that
+    /// has ended meanwhile stays as typed.
+    func spellerCaughtUp() {
+        guard earlyWord == nil, buffer.word.count > 1 else { return }
+        layout.inCallback { [weak self] in self?.retryEarly() }
+    }
+
+    /// Not for a lone quote: whether it is a mention was a question about the place
+    /// it was typed at, and that moment has passed.
+    private func retryEarly() {
+        guard earlyWord == nil, buffer.word.count > 1, earlyEnabled(),
+              let d = timed("early", { earlyDecision(buffer.word) }),
+              timed("guards", { earlyAllowed() }) else { return }
+        atLineStart = false
+        applyEarly(d, late: true)
     }
 
     /// The login is finished, or abandoned: go back to the layout it interrupted.
@@ -625,9 +648,12 @@ final class ActionCoordinator: InputCaptureDelegate {
             // a word the lists do not know. Half of all events were these, and they
             // pushed everything else out of the capped history in ten days. A final
             // "б" is written down all the same, it may be a slip of the comma key.
+            // With the comma or the period that follows the word it is the same word
+            // ("операцию,", "отвлекают.": a fifth of the skips of 19-21.11).
+            let bare = word.trimmingCharacters(in: DetectionEngine.outerCharacters)
             let plainRefusal = decision.reason == .belowThreshold
-                && decision.confidence > 0 && decision.confidence < 0.08
-                && word.allSatisfy { $0.isCyrillic && $0.isLetter } && word.last != "б"
+                && decision.confidence > 0 && decision.confidence < 0.08 && !bare.isEmpty
+                && bare.allSatisfy { $0.isCyrillic && $0.isLetter } && bare.last != "б"
             if decision.reason != .typedIsValidWord, !plainRefusal, let from = word.dominantLayout {
                 log("skip", original: word,
                     converted: KeyMap.convert(word, to: from.other),

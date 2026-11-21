@@ -215,7 +215,7 @@ final class InputCapture {
             }
             return tag == K.markerTag ? nil : Unmanaged.passUnretained(event)
         }
-        timings?.noteQueueDelay(eventTimestamp: event.timestamp)
+        timings?.noteQueueDelay(eventTimestamp: event.timestamp, app: me.frontmostApp())
         timings?.begin(path: type == .keyDown ? "letter" : type == .flagsChanged ? "flags" : "mouse")
         defer { timings?.end(app: me.frontmostApp()) }
 

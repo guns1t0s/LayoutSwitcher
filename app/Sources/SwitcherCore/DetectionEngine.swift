@@ -199,20 +199,23 @@ public final class DetectionEngine: @unchecked Sendable {
     /// Consulted last, only for a candidate that passed every other check. The
     /// bundled dictionary alone let "пше" through to "git" — "пшеница" is not in
     /// it; neither were "рун…" (Рунет) or "суте…" (сутенер).
-    public var ruPrefixOracle: ((String) -> Bool)?
+    /// No answer (nil) is not a "no": the speller is another process and the keyboard
+    /// does not wait for it, so the rule stands aside and the answer, when it comes,
+    /// is the app's to act on.
+    public var ruPrefixOracle: ((String) -> Bool?)?
     /// The same question for English ("can these letters still start a word?"),
     /// asked of `evaluatePrefixEN`'s candidates before they turn Russian.
-    public var enPrefixOracle: ((String) -> Bool)?
+    public var enPrefixOracle: ((String) -> Bool?)?
     /// "Is this a correct word of that language?" from the system spell checker, the
     /// last check before a dictionary or n-gram conversion. Our lists are small: a
     /// replay over real chat text turned "штук" into "iner" and "exe" into "учу".
-    public var ruWordOracle: ((String) -> Bool)?
-    public var enWordOracle: ((String) -> Bool)?
-    /// May the speller be asked right now? Its answer comes from another process,
-    /// and a cold one blocks the caller, here the keyboard, for hundreds of ms. When
-    /// not, nothing that needed its word is rewritten: the mid-word rules stand aside,
-    /// and so does a boundary rewrite of cyrillic text. Latin text keeps converting by
-    /// the dictionaries alone, or "ghbdtn" would wait for the first answer of the day.
+    public var ruWordOracle: ((String) -> Bool?)?
+    public var enWordOracle: ((String) -> Bool?)?
+    /// May the speller be asked about the text at hand? When not, or when it gives no
+    /// answer in time (nil above), nothing that needed its word is rewritten: the
+    /// mid-word rules stand aside, and so does a boundary rewrite of cyrillic text.
+    /// Latin text keeps converting by the dictionaries alone, or "ghbdtn" would wait
+    /// for the first answer of the day.
     public var spellerReady: () -> Bool = { true }
     /// Gap the EN→RU direction needs. Higher than the other way: on the EN layout
     /// people also type logins and identifiers no dictionary knows.
@@ -274,7 +277,7 @@ public final class DetectionEngine: @unchecked Sendable {
         } else {
             if lc.count == 2 ? ruHeads.contains(lc) : ruPrefixes.contains(lc) { return nil }
             if starts(learnedWords) { return nil }
-            if let oracle = ruPrefixOracle, !spellerReady() || oracle(lc) { return nil }
+            if let oracle = ruPrefixOracle, !spellerReady() || oracle(lc) != false { return nil }
         }
         return Decision(shouldConvert: true, from: .ru, to: .en, original: token,
                         converted: KeyMap.convert(token, to: .en),
@@ -379,7 +382,7 @@ public final class DetectionEngine: @unchecked Sendable {
             let margin = dicts.model(for: .en).scorePrefix(tl) - dicts.model(for: .ru).scorePrefix(lc)
             guard margin >= earlyMinMargin else { return nil }
         }
-        if let oracle = ruPrefixOracle, !spellerReady() || oracle(lc) { return nil }
+        if let oracle = ruPrefixOracle, !spellerReady() || oracle(lc) != false { return nil }
         return Decision(shouldConvert: true, from: .ru, to: .en, original: token,
                         converted: KeyMap.convert(token, to: .en),
                         confidence: 0.9, reason: .early)
@@ -412,7 +415,7 @@ public final class DetectionEngine: @unchecked Sendable {
               !starts(learnedReverts, twin), !starts(exceptions, twin) else { return nil }
         let margin = dicts.model(for: .ru).scorePrefix(twin) - dicts.model(for: .en).scorePrefix(lc)
         guard margin >= earlyRuMinMargin else { return nil }
-        if let oracle = enPrefixOracle, !spellerReady() || oracle(lc) { return nil }
+        if let oracle = enPrefixOracle, !spellerReady() || oracle(lc) != false { return nil }
         return Decision(shouldConvert: true, from: .en, to: .ru, original: token,
                         converted: KeyMap.convert(token, to: .ru), confidence: 0.9, reason: .early)
     }
@@ -721,7 +724,7 @@ public final class DetectionEngine: @unchecked Sendable {
         // too. Other tokens keep the benefit of the doubt, which is how names and
         // typos typed on the wrong layout still convert.
         if current == .en, core.letterCount <= 4 || core.contains("."), let known = ruWordOracle,
-           !spellerReady() || !known(altLC.filter { $0.isLetter }) { speller = true }
+           !spellerReady() || known(altLC.filter { $0.isLetter }) != true { speller = true }
         if margin >= config.ngramMinMargin && confidence >= config.threshold && !speller {
             return Decision(shouldConvert: true, from: current, to: target,
                             original: token, converted: fullConverted,
@@ -749,13 +752,14 @@ public final class DetectionEngine: @unchecked Sendable {
     /// words, and they are also how "к", "ну" and "еще" come out on the EN layout.
     /// So do tokens with inner punctuation, which it splits and passes in pieces: that
     /// "k.lb" looks fine to it says nothing about "люди". An apostrophe stays, English
-    /// has words with it. A speller that cannot be asked counts as knowing a cyrillic
-    /// word: a correct word nobody vouched for must not be rewritten on a guess.
+    /// has words with it. A speller that cannot be asked, or does not answer in time,
+    /// counts as knowing a cyrillic word: a correct word nobody vouched for must not be
+    /// rewritten on a guess.
     private func spellerKnows(_ word: String, _ layout: Layout) -> Bool {
         guard word.count >= (layout == .ru ? 3 : 4), word.allSatisfy({ $0.isLetter || $0 == "'" }),
               let oracle = layout == .ru ? ruWordOracle : enWordOracle else { return false }
-        guard spellerReady() else { return layout == .ru }
-        return oracle(word)
+        guard spellerReady(), let known = oracle(word) else { return layout == .ru }
+        return known
     }
 
     private func isRefused(_ word: String) -> Bool {
@@ -774,7 +778,7 @@ public final class DetectionEngine: @unchecked Sendable {
     }
 
     /// What surrounds the core of a token.
-    static let outerCharacters = CharacterSet.punctuationCharacters
+    public static let outerCharacters = CharacterSet.punctuationCharacters
         .union(.whitespacesAndNewlines).union(.symbols)
 
     private func sigmoid(_ x: Double) -> Double { 1.0 / (1.0 + exp(-x)) }

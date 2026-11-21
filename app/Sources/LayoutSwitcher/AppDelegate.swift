@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             coordinator?.mayAskSpeller() == true
         }
         coordinator.onWordStart = { [speller] in speller.wakeUp() }
+        speller.onLateAnswer = { [weak coordinator] in coordinator?.spellerCaughtUp() }
         input.timings = timings
         input.frontmostApp = { [context] in context.frontmostBundleID ?? "" }
         input.delegate = coordinator
@@ -116,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LiveCheck.reportPath != nil {
             // The app itself is the "chat" of the run, one that earned the quote rule.
             store.seedMentionApps([Bundle.main.bundleIdentifier ?? "": 12])
-            LiveCheck.start(coordinator: coordinator, layout: layout, input: input)
+            LiveCheck.start(coordinator: coordinator, layout: layout, input: input, speller: speller)
         } else {
             LoginItem.set(enabled: store.settings.startAtLogin)
         }
@@ -171,8 +172,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Deferred rewrites: \(InputCapture.laterRun) run in a callback, \(InputCapture.laterDropped) dropped
         Slowest key callback: \(ms(t.slowestMs)) ms (\(t.slowCount) over 50 ms: \(pairs(t.slowByPath.mapValues(Double.init), "%.0f")))
         Slowest stages, ms: \(pairs(t.slowestStages, "%.1f"))
-        Queue delay: max \(ms(t.maxQueueDelayMs)) ms, \(t.lateEvents) over 50 ms
-        Speller misses: \(t.spellerMisses), field-pending skips: \(t.fieldPendingSkips)
+        Queue delay: max \(ms(t.maxQueueDelayMs)) ms, \(t.lateEvents) over 50 ms (\(t.lateBehindCallback) behind our callback, \(t.lateEvents - t.lateBehindCallback) main busy elsewhere)
+        Speller: \(t.spellerAsked) asked, \(t.spellerMisses) not answered in \(ms(SpellerGate.keyboardBudget * 1000)) ms, \(t.spellerLateFixes) converted once the answer came
+        Field-pending skips: \(t.fieldPendingSkips)
         Key events seen: \(input.eventsSeen)
         Word boundaries seen: \(coordinator.boundariesSeen)
         Conversions applied: \(coordinator.conversionsApplied)
@@ -190,6 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         \(coordinator.recentDecisions.isEmpty ? "  —" : coordinator.recentDecisions.map { "  " + $0 }.joined(separator: "\n"))
         Slow callbacks (new→old):
         \(t.ring.isEmpty ? "  —" : t.ring.map { "  \(clock.string(from: $0.at)) \($0.path) \(ms($0.totalMs)) ms \(pairs($0.stages, "%.0f")), rest \(ms($0.restMs)) \($0.app)" }.joined(separator: "\n"))
+        Late keys, main busy elsewhere (new→old):
+        \(t.lateRing.isEmpty ? "  —" : t.lateRing.map { "  \(clock.string(from: $0.at)) \(ms($0.ms)) ms \($0.app)" }.joined(separator: "\n"))
         """
     }
 

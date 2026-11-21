@@ -305,6 +305,28 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertNotNil(e.evaluatePrefix("срф"))
     }
 
+    // The speller is another process: it may not answer while the keyboard waits. No
+    // answer is not "no such word", and nothing is rewritten on it.
+    func testASpellerWithoutAnAnswerStandsAside() {
+        let e = DetectionEngine(dictionaries: .loadBundled())
+        var answer: Bool?
+        e.ruPrefixOracle = { _ in answer }
+        e.enPrefixOracle = { _ in answer }
+        e.ruWordOracle = { _ in answer }
+        e.enWordOracle = { _ in answer }
+        XCTAssertNil(e.evaluatePrefix("срф"))
+        XCTAssertNil(e.evaluatePrefixEN("Xth", context: nil))
+        XCTAssertNil(e.evaluateMention("\"тш"))
+        XCTAssertEqual(e.evaluate("ghbdtn").converted, "привет", "the dictionary path does not need it")
+        XCTAssertFalse(e.evaluate("zlhj").shouldConvert, "four letters on EN need it")
+        XCTAssertFalse(e.evaluate("руддщцщкдв").shouldConvert, "a cyrillic word nobody vouched for stays")
+        answer = false
+        XCTAssertEqual(e.evaluatePrefix("срф")?.converted, "cha")
+        XCTAssertEqual(e.evaluatePrefixEN("Xth", context: nil)?.converted, "Чер")
+        XCTAssertEqual(e.evaluateMention("\"тш")?.converted, "@ni")
+        XCTAssertTrue(e.evaluate("руддщцщкдв").shouldConvert)
+    }
+
     func testLoginBehindPunctuation() {
         let e = DetectionEngine(dictionaries: .loadBundled())
         XCTAssertEqual(e.evaluate("@evs").reason, .login)

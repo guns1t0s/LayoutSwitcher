@@ -58,7 +58,8 @@ enum LiveCheck {
     fileprivate static let snippet = (key: "brb", text: "be right back")
 
     /// Start the live run in the app that was just composed.
-    static func start(coordinator: ActionCoordinator, layout: LayoutController, input: InputCapture) {
+    static func start(coordinator: ActionCoordinator, layout: LayoutController, input: InputCapture,
+                      speller: SpellerGate) {
         let trace = TapTrace(next: coordinator, layout: layout)
         tapTrace = trace
         input.delegate = trace
@@ -81,7 +82,7 @@ enum LiveCheck {
         termination = term
         DispatchQueue.global().async {
             let lines = driver.waitForTheFront()
-                ? CheckRunner(driver: driver, coordinator: coordinator, live: true).run().lines
+                ? CheckRunner(driver: driver, coordinator: coordinator, speller: speller, live: true).run().lines
                 : ["ABORT: \(driver.stopReason)", "0 passed, 1 failed"]
             DispatchQueue.main.async {
                 driver.restore()
@@ -113,10 +114,11 @@ enum LiveCheck {
         let speller = SpellerGate()
         speller.attach(to: coordinator.engine, timings: coordinator.timings) { true }
         coordinator.onWordStart = { speller.wakeUp() }
+        speller.onLateAnswer = { coordinator.spellerCaughtUp() }
         context.onFocusRead = { coordinator.handleFocusRead() }
         let driver = SimulatedField(coordinator: coordinator, layout: layout, context: context, keys: keys)
         DispatchQueue.global().async {
-            let result = CheckRunner(driver: driver, coordinator: coordinator, live: false).run()
+            let result = CheckRunner(driver: driver, coordinator: coordinator, speller: speller, live: false).run()
             try? FileManager.default.removeItem(at: dir)
             result.lines.filter { !$0.hasPrefix("ok") }.forEach { print($0) }
             exit(result.failed == 0 ? 0 : 1)
@@ -172,6 +174,9 @@ private enum CheckStep {
     case otherApp                   // simulated: the front app changes with no key or click
     case fieldReadEmpty             // simulated: the read of the field found it empty
     case layoutIs(Layout)           // a checkpoint: later typing could hide a wrong layout
+    /// The speller takes this many ms over every answer, and the keyboard waits for
+    /// it no longer than it does for the user. Until the scenario ends.
+    case slowSpeller(Int)
 }
 
 private struct CheckScenario {
@@ -200,6 +205,16 @@ private func noReverts(_ c: ActionCoordinator) -> String? {
     return left.isEmpty ? nil : "learned reverts left: \(left.sorted())"
 }
 
+private var lateFixesAtStart = 0
+
+/// Conversions made once a late answer of the speller came, in this scenario.
+private func lateFixes(_ expected: Int) -> (ActionCoordinator) -> String? {
+    { c in
+        let made = c.timings.spellerLateFixes - lateFixesAtStart
+        return made == expected ? nil : "\(made) conversions after a late answer, expected \(expected)"
+    }
+}
+
 private func decided(_ reason: String) -> (ActionCoordinator) -> String? {
     { c in c.reasonCounts[reason, default: 0] > reasonsAtStart[reason, default: 0] ? nil : "no [\(reason)] decision" }
 }
@@ -223,6 +238,18 @@ private let scenarios: [CheckScenario] = [
                   steps: [.keys("chat ")], text: "chat ", layout: .en),
     CheckScenario(name: "russian caught mid-word", start: .en,
                   steps: [.keys("Xthtp ")], text: "Через ", layout: .ru),
+    // The speller is another process and the keyboard does not wait for it. Its answer
+    // comes behind the key that asked: the word still in progress converts then, with
+    // every letter of it on screen, and a word that has ended is left as typed.
+    CheckScenario(name: "a late answer of the speller converts the word in progress", start: .ru,
+                  steps: [.slowSpeller(80), .keys("cha"), .wait(300), .layoutIs(.en), .keys("t ")],
+                  text: "chat ", layout: .en, extra: lateFixes(1)),
+    CheckScenario(name: "a late answer of the speller, letters typed meanwhile", start: .ru,
+                  steps: [.slowSpeller(150), .keys("chat"), .wait(400), .keys(" ")],
+                  text: "chat ", layout: .en, extra: lateFixes(1)),
+    CheckScenario(name: "a late answer of the speller leaves a finished word alone", start: .ru,
+                  steps: [.slowSpeller(300), .keys("cha "), .wait(500), .keys("vbh ")],
+                  text: "срф мир ", layout: .ru, extra: lateFixes(0)),
     CheckScenario(name: "mention from a quote at a line start, arrows and Return", start: .ru,
                   steps: [.keys("vbh"), .press(returnKey, shift: false), .keys("@ni"), .layoutIs(.en),
                           .press(downKey, shift: false), .press(returnKey, shift: false), .layoutIs(.ru),
@@ -330,11 +357,16 @@ private let scenarios: [CheckScenario] = [
 private final class CheckRunner {
     private let driver: CheckDriver
     private let coordinator: ActionCoordinator
+    private let speller: SpellerGate
     private let live: Bool
+    /// The keys of a simulated run come a millisecond apart, faster than any speller
+    /// answers: there the keyboard waits, so that the run says the same thing each time.
+    private var budget: TimeInterval { live ? SpellerGate.keyboardBudget : 2 }
 
-    init(driver: CheckDriver, coordinator: ActionCoordinator, live: Bool) {
+    init(driver: CheckDriver, coordinator: ActionCoordinator, speller: SpellerGate, live: Bool) {
         self.driver = driver
         self.coordinator = coordinator
+        self.speller = speller
         self.live = live
     }
 
@@ -359,6 +391,8 @@ private final class CheckRunner {
                 coordinator.forgetTyping()
                 revertsAtStart = coordinator.store.revertedWords()
                 reasonsAtStart = coordinator.reasonCounts
+                lateFixesAtStart = coordinator.timings.spellerLateFixes
+                speller.rehearse(delay: 0, budget: budget)
             }
             usleep(300_000)
             _ = driver.takeTrace()
@@ -408,6 +442,8 @@ private final class CheckRunner {
             driver.doubleShift()
         case .wait(let ms):
             usleep(UInt32(ms) * 1000)
+        case .slowSpeller(let ms):
+            onMain { speller.rehearse(delay: Double(ms) / 1000, budget: SpellerGate.keyboardBudget) }
         case .click:
             driver.click()
         case .passwordFieldByTab, .fieldIsProtected, .otherApp, .fieldReadEmpty:

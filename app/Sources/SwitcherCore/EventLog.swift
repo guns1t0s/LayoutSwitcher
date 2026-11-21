@@ -3,7 +3,7 @@ import Foundation
 /// One recorded switching action — enough context to spot a false trigger later.
 public struct LoggedEvent: Codable, Equatable, Sendable {
     public var t: Double           // epoch seconds (wall clock)
-    public var kind: String        // auto | doubleShift | phantom | undo | undo-cancelled | fix-ignored | blocked
+    public var kind: String        // auto | doubleShift | phantom | undo | undo-cancelled | fix-ignored | blocked | arrival ...
     public var branch: String      // for doubleShift: which fix() path; else ""
     public var original: String    // text as typed (on screen)
     public var converted: String   // text after the action ("" for phantom/blocked)
@@ -32,6 +32,11 @@ public final class EventLog: @unchecked Sendable {
 
     private let url: URL
     private let cap: Int
+    /// The most a kind may hold of the history. An arrival is written on every change
+    /// of the front app, 900 a day: in 19-21.11 they were 1801 of the 2000 events and
+    /// the history reached back two days, not the weeks its analysis and the tally of
+    /// manual fixes (rebuilt from it at launch) count on.
+    private let quotas: [String: Int]
     private let q = DispatchQueue(label: "com.oateplov.layoutswitcher.eventlog")
     private var events: [LoggedEvent]
     private var flushArmed = false
@@ -39,13 +44,25 @@ public final class EventLog: @unchecked Sendable {
     /// Gate set from Settings.logHistory. When false, `record` is a no-op.
     public var enabled: Bool
 
-    public init(directory: URL? = nil, cap: Int = 2000, enabled: Bool = false) {
+    public init(directory: URL? = nil, cap: Int = 2000, quotas: [String: Int] = ["arrival": 200],
+                enabled: Bool = false) {
         let base = directory ?? Store.defaultDirectory()
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         self.url = base.appendingPathComponent("events.json")
         self.cap = cap
+        self.quotas = quotas
         self.enabled = enabled
         self.events = EventLog.load(url) ?? []
+        // A history written before the quotas: the oldest of a kind over its share go.
+        for (kind, most) in quotas {
+            var extra = events.lazy.filter { $0.kind == kind }.count - most
+            guard extra > 0 else { continue }
+            events.removeAll { e in
+                guard extra > 0, e.kind == kind else { return false }
+                extra -= 1
+                return true
+            }
+        }
     }
 
     public var fileURL: URL { url }
@@ -54,6 +71,10 @@ public final class EventLog: @unchecked Sendable {
         guard enabled else { return }
         q.async { [self] in
             events.append(e)
+            if let most = quotas[e.kind], events.lazy.filter({ $0.kind == e.kind }).count > most,
+               let oldest = events.firstIndex(where: { $0.kind == e.kind }) {
+                events.remove(at: oldest)
+            }
             if events.count > cap { events.removeFirst(events.count - cap) }
             // The whole file is rewritten, 44 ms of CPU each: a burst shares one write.
             guard !flushArmed else { return }

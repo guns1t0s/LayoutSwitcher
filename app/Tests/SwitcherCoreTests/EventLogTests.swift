@@ -43,6 +43,33 @@ final class EventLogTests: XCTestCase {
         XCTAssertEqual(log.all().first?.original, "w15")
     }
 
+    // Arrivals come 900 a day: they keep to their share, and the rest keeps its weeks.
+    func testANoisyKindKeepsToItsQuota() {
+        let dir = tempDir()
+        let log = EventLog(directory: dir, cap: 60, quotas: ["arrival": 5], enabled: true)
+        for i in 0..<40 {
+            log.record(ev("auto", "w\(i)"))
+            for j in 0..<10 { log.record(ev("arrival", "a\(i).\(j)")) }
+        }
+        let all = log.all()
+        XCTAssertEqual(all.filter { $0.kind == "arrival" }.count, 5)
+        XCTAssertEqual(all.filter { $0.kind == "auto" }.count, 40, "nothing else was pushed out")
+        XCTAssertEqual(all.last?.original, "a39.9", "the newest arrivals are the ones kept")
+        XCTAssertEqual(all.first { $0.kind == "arrival" }?.original, "a39.5")
+    }
+
+    // A history written before the quotas is brought to them when it is opened.
+    func testAnOldHistoryIsTrimmedToTheQuotas() {
+        let dir = tempDir()
+        let old = EventLog(directory: dir, cap: 100, quotas: [:], enabled: true)
+        for i in 0..<90 { old.record(ev(i % 9 == 0 ? "auto" : "arrival", "e\(i)")) }
+        old.flushNow()
+        let log = EventLog(directory: dir, cap: 100, quotas: ["arrival": 10], enabled: true)
+        XCTAssertEqual(log.all().filter { $0.kind == "arrival" }.count, 10)
+        XCTAssertEqual(log.all().filter { $0.kind == "auto" }.count, 10)
+        XCTAssertEqual(log.all().first { $0.kind == "arrival" }?.original, "e79")
+    }
+
     func testClear() {
         let log = EventLog(directory: tempDir(), enabled: true)
         log.record(ev("auto"))
