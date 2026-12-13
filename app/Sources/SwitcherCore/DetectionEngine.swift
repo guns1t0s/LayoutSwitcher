@@ -102,6 +102,23 @@ public final class DetectionEngine: @unchecked Sendable {
         }
     }
 
+    /// A word of its own layout whose twin on the other one is nothing: no rule
+    /// converts it, so a revert of it teaches nothing. It only harms, because a
+    /// revert also blocks the conversion INTO the word. "не" got there when the
+    /// user took back an automatic "@" with the word already typed behind it
+    /// ("@yt" → "\"не"), and for two weeks "yt" stayed "yt": eight refusals, five
+    /// of them fixed by hand, and every "не" typed was written to the history as a
+    /// skip (323 of its 2000 entries).
+    public func isPlainWord(_ word: String) -> Bool {
+        let lc = word.trimmingCharacters(in: Self.outerCharacters).lowercased()
+        guard !lc.isEmpty, lc.allSatisfy({ $0.isLetter }), let layout = lc.dominantLayout,
+              dicts.model(for: layout).contains(lc) else { return false }
+        let twin = KeyMap.convert(lc, to: layout.other).lowercased()
+        return !dicts.model(for: layout.other).contains(twin) && !learnedWords.contains(twin)
+            && !whitelistLatin.contains(twin) && !dicts.acronymsEN.contains(twin)
+            && !dicts.acronymsRU.contains(twin)
+    }
+
     /// Characters a shifted number key produces in either layout. Between two
     /// letters they are never punctuation — only a slip or a layout artifact.
     static let shiftSymbols: Set<Character> = ["$", "^", "&", "#", "@", "№", ";", ":", "?", "\""]

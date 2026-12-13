@@ -243,8 +243,9 @@ final class ActionCoordinator: InputCaptureDelegate {
                               convertAmbiguous: s.convertAmbiguous)
         engine.exceptions = store.data.exceptions
         engine.whitelistLatin = store.data.whitelistLatin
-        engine.learnedReverts = store.revertedWords()
         engine.learnedWords = store.data.learnedWords
+        store.pruneReverts(engine.isPlainWord)
+        engine.learnedReverts = store.revertedWords()
         eventLog.enabled = s.logHistory
     }
 
@@ -878,8 +879,14 @@ final class ActionCoordinator: InputCaptureDelegate {
         let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The user is converting by hand a word a past revert blocks: that revert no
         // longer stands. It also covers a revert undone a moment later (⇧⇧ ⇧⇧).
-        let letters = shown.trimmingCharacters(in: CharacterSet(charactersIn: "\"@"))
-        if store.forgiveReverts(of: letters, prefix: branch == "fix-buffer") {
+        // By either form: the engine refuses a word whose twin was reverted, so the
+        // revert of "проблема" has to go when "Ghj,ktvf" is converted by hand. Before,
+        // only the typed form was looked up, and such a revert outlived every fix.
+        let signs = CharacterSet(charactersIn: "\"@")
+        let letters = shown.trimmingCharacters(in: signs)
+        let result = converted.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: signs)
+        let forgiven = store.forgiveReverts(of: letters, prefix: branch == "fix-buffer")
+        if store.forgiveReverts(of: result) || forgiven {
             engine.learnedReverts = store.revertedWords()
             log("undo-cancelled", original: shown, reason: "manual-fix/\(branch)")
         }
@@ -901,6 +908,9 @@ final class ActionCoordinator: InputCaptureDelegate {
             let word = original.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
             if word.isEmpty {
                 store.recordMentionRevert(bundleID: context.frontmostBundleID)   // a lone quote: no word
+            } else if engine.isPlainWord(word) {
+                // "@yt" taken back to "\"не": the quote was a quote. Nothing converts
+                // "не", and a revert of it would only block "yt" from becoming it.
             } else {
                 store.recordRevert(word)
                 engine.learnedReverts = store.revertedWords()

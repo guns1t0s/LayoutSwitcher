@@ -50,3 +50,18 @@ final class DetectionCorpusTests: XCTestCase {
         }
     }
 }
+
+final class TechTermsFromHistoryTests: XCTestCase {
+    /// Fixed by hand in the history of 27.11-13.12: "уесв" six times, "чдыч", "дмд",
+    /// "и2и", "ифьищщ". None of them reads as Russian.
+    func testTechTermsTypedOnTheRussianLayout() {
+        let e = DetectionEngine(dictionaries: .loadBundled())
+        for (typed, meant) in [("уесв", "etcd"), ("чдыч", "xlsx"), ("ифьищщ", "bamboo"), ("и2и", "b2b"),
+                               ("ДМД", "LVL"), ("УЕСВ", "ETCD")] {
+            let d = e.evaluate(typed)
+            XCTAssertTrue(d.shouldConvert, "\(typed) stayed: \(d.reason)")
+            XCTAssertEqual(d.converted, meant)
+        }
+        XCTAssertNotNil(e.evaluatePrefix("дмд"))
+    }
+}

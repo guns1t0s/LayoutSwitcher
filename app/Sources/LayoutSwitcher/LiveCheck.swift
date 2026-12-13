@@ -265,6 +265,12 @@ private let scenarios: [CheckScenario] = [
                   steps: [.keys("vbh"), .press(returnKey, shift: false), .keys("@ni"), .click, .wait(150),
                           .layoutIs(.ru), .keys("ghbdtn ")],
                   text: "мир\n@niпривет ", layout: .ru),
+    // The quote was a quote and "не" is a plain word: taking the "@" back teaches no
+    // revert of it, or "yt" would never become "не" again.
+    CheckScenario(name: "a mention taken back with a Russian word behind it leaves no revert", start: .ru,
+                  steps: [.keys("vbh"), .press(returnKey, shift: false), .keys("@yt"), .wait(1200),
+                          .doubleShift, .wait(150)],
+                  text: "мир\n\"не", layout: .ru, extra: noReverts),
     CheckScenario(name: "double shift right after a conversion is ignored", start: .en,
                   steps: [.keys("ghbdtn "), .doubleShift], text: "привет ", layout: .ru, extra: noReverts),
     CheckScenario(name: "double shift back and forth leaves no revert", start: .en,

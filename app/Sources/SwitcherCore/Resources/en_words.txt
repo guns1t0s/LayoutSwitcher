@@ -318,6 +318,7 @@ balcony
 ball
 ballast
 balustrade
+bamboo
 banana
 bandage
 bandwidth
@@ -1159,6 +1160,7 @@ doctor
 document
 documentation
 documents
+docx
 does
 dog
 dogs
@@ -1338,6 +1340,7 @@ estimate
 estimates
 estimation
 eta
+etcd
 eternal
 evaluate
 evaluated
@@ -3008,6 +3011,7 @@ pour
 poverty
 power
 powerful
+pptx
 practice
 praise
 pray
@@ -4584,6 +4588,7 @@ writing
 written
 wrong
 wrote
+xlsx
 xml
 yam
 yaml

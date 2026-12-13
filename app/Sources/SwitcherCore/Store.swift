@@ -209,6 +209,16 @@ public final class Store: @unchecked Sendable {
         return true
     }
 
+    /// Drop the reverts `pointless` names (see `DetectionEngine.isPlainWord`): the
+    /// ones recorded before the app knew better. Returns what was dropped.
+    @discardableResult
+    public func pruneReverts(_ pointless: (String) -> Bool) -> [String] {
+        let hits = data.learnedReverts.keys.filter(pointless).sorted()
+        guard !hits.isEmpty else { return [] }
+        updateData { d in for h in hits { d.learnedReverts[h] = nil } }
+        return hits
+    }
+
     /// Words reverted at least `min` times are treated as do-not-convert.
     public func revertedWords(min: Int = 1) -> Set<String> {
         Set(data.learnedReverts.filter { $0.value >= min }.keys)

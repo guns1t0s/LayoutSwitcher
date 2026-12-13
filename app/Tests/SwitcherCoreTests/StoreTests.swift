@@ -179,3 +179,40 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(Store(directory: dir).settings, Settings())
     }
 }
+
+final class RevertHygieneTests: XCTestCase {
+    private func engine() -> DetectionEngine {
+        DetectionEngine(dictionaries: .from(ruWords: ["не", "проблема", "мы", "каш"], enWords: ["vs", "hello"],
+                                                acronymsEN: ["rfi"]))
+    }
+
+    func testPlainWordIsOneWhoseTwinIsNothing() {
+        let e = engine()
+        XCTAssertTrue(e.isPlainWord("не"))
+        XCTAssertTrue(e.isPlainWord("Проблема,"))
+        XCTAssertTrue(e.isPlainWord("hello"))
+        XCTAssertFalse(e.isPlainWord("мы"), "valid both ways: a revert of it says something")
+        XCTAssertFalse(e.isPlainWord("каш"), "the twin is a curated term")
+        XCTAssertFalse(e.isPlainWord("yt"))
+        XCTAssertFalse(e.isPlainWord("ghj,ktvf"))
+        XCTAssertFalse(e.isPlainWord(""))
+        e.learnedWords = ["yt"]
+        XCTAssertFalse(e.isPlainWord("не"))
+    }
+
+    func testPruningPlainRevertsLetsTheTwinConvertAgain() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = Store(directory: dir)
+        let e = engine()
+        s.recordRevert("не"); s.recordRevert("проблема"); s.recordRevert("ob"); s.recordRevert("мы")
+        e.learnedReverts = s.revertedWords()
+        XCTAssertEqual(e.evaluate("Ghj,ktvf").reason, .excepted)
+        XCTAssertEqual(s.pruneReverts(e.isPlainWord), ["не", "проблема"])
+        e.learnedReverts = s.revertedWords()
+        XCTAssertEqual(e.learnedReverts, ["ob", "мы"])
+        XCTAssertEqual(e.evaluate("Ghj,ktvf").converted, "Проблема")
+        XCTAssertTrue(e.evaluate("yt").shouldConvert)
+        XCTAssertEqual(s.pruneReverts(e.isPlainWord), [])
+    }
+}

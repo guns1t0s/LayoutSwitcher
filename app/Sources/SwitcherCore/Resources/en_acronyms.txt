@@ -4,6 +4,7 @@ arqa
 asap
 atm
 aws
+b2b
 bbva
 bmw
 cboe
@@ -28,11 +29,13 @@ dba
 ddos
 dmz
 dns
+docx
 dsm
 dss
 eks
 emv
 eta
+etcd
 faq
 fte
 ftp
@@ -67,6 +70,7 @@ kyc
 llm
 lme
 lol
+lvl
 m1
 m2
 m3
@@ -107,6 +111,7 @@ pmo
 po
 poc
 pos
+pptx
 preprod
 prod
 q1
@@ -172,6 +177,7 @@ ust
 ux
 vm
 vps
+xlsx
 xml
 xss
 yaml
